@@ -145,12 +145,8 @@ pub fn continue_(
                 // the inconveniance is that the user will have to redo the operation.
                 let old = record.partition();
                 let new = record.partition_after();
-                let min_ = old
-                    .start()
-                    .min(new.start());
-                let max_ = old
-                    .end()
-                    .max(new.end());
+                let min_ = old.start().min(new.start());
+                let max_ = old.end().max(new.end());
                 if record.displacement > 0 {
                     if disk.is_range_free(min_ - 2, min_)? {
                         placement = false;
@@ -160,7 +156,9 @@ pub fn continue_(
                         return Err(Error::invalid("no space left for the record"));
                     }
                     if !disk.is_range_free(new.start().max(old.end()), new.end())? {
-                        return Err(Error::invalid("destination overlaps with occupied space (possibly another partition)"));
+                        return Err(Error::invalid(
+                            "destination overlaps with occupied space (possibly another partition)",
+                        ));
                     }
                 } else {
                     if disk.is_range_free(max_, max_ + 2)? {
@@ -171,26 +169,20 @@ pub fn continue_(
                         return Err(Error::invalid("no space left for the record"));
                     }
                     if !disk.is_range_free(new.start(), new.end().min(old.start()))? {
-                        return Err(Error::invalid("destination overlaps with occupied space (possibly another partition)"));
+                        return Err(Error::invalid(
+                            "destination overlaps with occupied space (possibly another partition)",
+                        ));
                     }
                 }
 
                 let partition;
                 if placement {
-                    partition = Partition::new(
-                        min_,
-                        max_ - min_ + 2,
-                        &MARKER_TYPE_GUID,
-                        old.label(),
-                    );
+                    partition =
+                        Partition::new(min_, max_ - min_ + 2, &MARKER_TYPE_GUID, old.label());
                     records_lba = max_;
                 } else {
-                    partition = Partition::new(
-                        min_ - 2,
-                        max_ - min_ + 2,
-                        &MARKER_TYPE_GUID,
-                        old.label(),
-                    );
+                    partition =
+                        Partition::new(min_ - 2, max_ - min_ + 2, &MARKER_TYPE_GUID, old.label());
                     records_lba = min_ - 2;
                 };
                 record.records_lba = records_lba;

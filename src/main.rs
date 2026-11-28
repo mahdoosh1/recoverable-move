@@ -148,7 +148,10 @@ fn move_partition(path: impl AsRef<Path>) -> Result<(), Error> {
     let old_start = current.start();
     let len = current.len();
     let old_end = current.end();
-    println!("partition {}: LBA {old_start}..{old_end} ({len} sectors)", index+1);
+    println!(
+        "partition {}: LBA {old_start}..{old_end} ({len} sectors)",
+        index + 1
+    );
     let new_start: u64 = ask_the_user_for_integer("New start LBA: ")?;
     if new_start >= u64::MAX / 2 {
         return Err(Error::invalid("Woah! do you even have space for this?"));
@@ -162,7 +165,8 @@ fn move_partition(path: impl AsRef<Path>) -> Result<(), Error> {
     let max_chunk = displacement.unsigned_abs();
     let new_end = new_start + len;
     println!("Default chunk (sectors) = {max_chunk}");
-    let chunk: u64 = ask_the_user_for_integer("Chunk (sectors, non-integer input = default): ").unwrap_or(max_chunk);
+    let chunk: u64 = ask_the_user_for_integer("Chunk (sectors, non-integer input = default): ")
+        .unwrap_or(max_chunk);
     if chunk == 0 || chunk > max_chunk {
         return Err(Error::invalid(format!(
             "chunk must be in 1..={max_chunk} sectors"
@@ -182,7 +186,7 @@ fn move_partition(path: impl AsRef<Path>) -> Result<(), Error> {
     };
 
     let chunks = len.div_ceil(chunk);
-    println!("\nabout to move partition {}:", index+1);
+    println!("\nabout to move partition {}:", index + 1);
     println!("  from LBA {old_start}..{old_end}");
     println!("  to   LBA {new_start}..{new_end} (displacement {displacement:+})");
     println!("  chunk    {chunk} sectors → {chunks} chunk(s)");
@@ -273,9 +277,7 @@ fn print_partitions(partitions: &[Option<Partition>]) {
     );
 
     for (i, partition) in partitions.iter().enumerate() {
-        let Some(partition) = partition else {
-            continue
-        };
+        let Some(partition) = partition else { continue };
         let guid = uuid::Uuid::from_slice_le(partition.guid()).unwrap();
 
         println!(

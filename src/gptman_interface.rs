@@ -15,11 +15,11 @@
 // You should have received a copy of the GNU General Public License
 // along with recoverable-move. If not, see <https://www.gnu.org/licenses/>.
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::{
     fs::{File, OpenOptions},
     path::Path,
 };
-use std::io::{Read, Seek, SeekFrom, Write};
 
 use gptman::GPT;
 
@@ -58,7 +58,8 @@ impl Disk for GptDisk {
                 "the buffer is not the same size as sector_size",
             ));
         }
-        self.file.seek(SeekFrom::Start(lba * self.sector_size as u64))?;
+        self.file
+            .seek(SeekFrom::Start(lba * self.sector_size as u64))?;
         self.file.read_exact(buf)?;
         Ok(())
     }
@@ -69,7 +70,8 @@ impl Disk for GptDisk {
                 "the buffer is not the same size as sector_size",
             ));
         }
-        self.file.seek(SeekFrom::Start(lba * self.sector_size as u64))?;
+        self.file
+            .seek(SeekFrom::Start(lba * self.sector_size as u64))?;
         self.file.write_all(buf)?;
         self.file.sync_all()?;
         Ok(())
