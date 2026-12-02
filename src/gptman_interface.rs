@@ -73,7 +73,6 @@ impl Disk for GptDisk {
         self.file
             .seek(SeekFrom::Start(lba * self.sector_size as u64))?;
         self.file.write_all(buf)?;
-        self.file.sync_all()?;
         Ok(())
     }
 
@@ -85,7 +84,7 @@ impl Disk for GptDisk {
     fn list_partitions(&mut self) -> Result<Vec<Option<Partition>>, Error> {
         let mut partitions = Vec::new();
         for (index, entry) in self.gpt.iter() {
-            let index = index as usize;
+            let index = index as usize - 1;
             let mut partition_name: Vec<u8> = entry
                 .partition_name
                 .as_str()
@@ -103,27 +102,23 @@ impl Disk for GptDisk {
             if index >= partitions.len() {
                 partitions.resize_with(index + 1, || None);
             }
-            if partitions[index].is_some() {
-                return Err(Error::invalid(format!(
-                    "multiple partitions with index {}",
-                    index
-                )));
-            }
             partitions[index] = Some(partition);
         }
         Ok(partitions)
     }
 
     fn update_partition(&mut self, index: usize, partition: Partition) -> Result<(), Error> {
-        let index = index as u32;
+        let index = index as u32 + 1;
         if !self.gpt.iter().any(|(i, _)| index == i) {
             return Err(Error::invalid("invalid index"));
         }
-        self.gpt[index].starting_lba = partition.start();
-        self.gpt[index].ending_lba = partition.end() - 1;
-        self.gpt[index].partition_type_guid = *partition.guid();
-        self.gpt.write_into(&mut self.file)?;
+        let mut gpt = self.gpt.clone();
+        gpt[index].starting_lba = partition.start();
+        gpt[index].ending_lba = partition.end() - 1;
+        gpt[index].partition_type_guid = *partition.guid();
+        gpt.write_into(&mut self.file)?;
         self.file.sync_all()?;
+        self.gpt = gpt;
         Ok(())
     }
 

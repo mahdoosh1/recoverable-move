@@ -74,12 +74,14 @@ impl FileWriter {
         Ok(Self { file })
     }
     pub fn read(&mut self, data: &mut [u8]) -> Result<(), Error> {
+        self.file.seek(SeekFrom::Start(0))?;
         self.file.read_exact(data)?;
         Ok(())
     }
     pub fn write(&mut self, data: &[u8]) -> Result<(), Error> {
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(data)?;
+        self.file.set_len(data.len() as u64)?;
         self.file.sync_all()?;
         Ok(())
     }
@@ -93,6 +95,8 @@ pub trait Disk {
     fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error>;
     fn sync(&mut self) -> Result<(), Error>;
     fn list_partitions(&mut self) -> Result<Vec<Option<Partition>>, Error>; // ordered
+    /// Writes the start, end and type GUID of `partition` at `index`.
+    /// The label of `partition` is ignored and never written.
     fn update_partition(&mut self, index: usize, partition: Partition) -> Result<(), Error>;
     fn is_range_free(&mut self, start_lba: u64, end_lba: u64) -> Result<bool, Error>;
 }

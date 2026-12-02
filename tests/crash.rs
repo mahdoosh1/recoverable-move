@@ -329,4 +329,14 @@ fn record_rejects_zero_or_out_of_range_chunk_sizes() {
     assert!(Record::new(SECTOR as u32, disk.partition, 23, 24, 1).is_err());
     assert!(Record::new(SECTOR as u32, disk.partition, 23, 7, 0).is_err());
     assert!(Record::new(SECTOR as u32, disk.partition, 23, 7, 8).is_err());
+    assert!(Record::new(SECTOR as u32, disk.partition, 23, 7, 7).is_err());
+}
+
+#[test]
+fn record_rejects_displacement_not_less_than_partition_length() {
+    let disk = MockDisk::filled(4096);
+    let len = disk.partition.len() as i64;
+    assert!(Record::new(SECTOR as u32, disk.partition, len, 7, 3).is_err());
+    assert!(Record::new(SECTOR as u32, disk.partition, -len, 7, 3).is_err());
+    assert!(Record::new(SECTOR as u32, disk.partition, len - 1, 7, 3).is_ok());
 }

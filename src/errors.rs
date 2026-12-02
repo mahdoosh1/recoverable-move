@@ -16,7 +16,7 @@
 // along with recoverable-move. If not, see <https://www.gnu.org/licenses/>.
 
 use std::fmt::Display;
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 pub enum Error {
     IoError(String),
     Invalid(String),
@@ -36,13 +36,13 @@ impl Error {
 
 impl From<std::io::Error> for Error {
     fn from(value: std::io::Error) -> Self {
-        Error::ioerror(value.to_string())
+        Error::ioerror(format!("{:?}: {}", value.kind(), value))
     }
 }
 
 impl From<gptman::Error> for Error {
     fn from(value: gptman::Error) -> Self {
-        Error::ioerror(value.to_string())
+        Error::ioerror(format!("{:?}: {}", value, value))
     }
 }
 
@@ -60,3 +60,5 @@ impl Display for Error {
         f.write_str(&String::from(self))
     }
 }
+
+impl std::error::Error for Error {}

@@ -226,15 +226,16 @@ pub fn continue_(
                 while offset < len {
                     if checkpoints.get(next_checkpoint) == Some(&offset) {
                         // if offset is checkpoint, we write the sentinel instead
+                        disk.sync()?;
                         disk.write_sector(dest + offset, &sentinel)?;
                         next_checkpoint += 1;
                     } else {
                         disk.read_sector(source + offset, &mut buf)?;
                         disk.write_sector(dest + offset, &buf)?;
                     }
-                    disk.sync()?;
                     offset += 1;
                 }
+                disk.sync()?;
                 record.phase = Phase::Finalize;
                 write_record(record, disk, records_lba, file.as_mut())?;
                 disk.sync()?;
@@ -246,7 +247,7 @@ pub fn continue_(
                 for offset in checkpoints(len, record.subchunk_size) {
                     disk.read_sector(source + offset, &mut buf)?;
                     disk.write_sector(dest + offset, &buf)?;
-                    disk.sync()?;
+                    disk.sync()?; // because it has to be sequential
                 }
                 record.phase = Phase::NextChunk;
                 write_record(record, disk, records_lba, file.as_mut())?;

@@ -100,21 +100,34 @@ Commands:
 
 fn run(path: impl AsRef<Path>) -> Result<(), Error> {
     let mut disk = gptman_interface::GptDisk::open(&path)?;
-    let mut partitions = disk.list_partitions()?;
+    let partitions = disk.list_partitions()?;
     print_help();
     print_partitions(&partitions);
+
     loop {
-        partitions = disk.list_partitions()?;
         let command = ask_the_user_for("> ");
         if let Err(error) = command {
             println!("{}", error);
             break;
         }
+
         match command.ok().unwrap_or_default().as_str() {
             "help" => print_help(),
-            "list" => print_partitions(&partitions),
-            "move" => move_partition(&path)?,
-            "recover" => recover(&path)?,
+            "list" => {
+                let mut disk = gptman_interface::GptDisk::open(&path)?;
+                let partitions = disk.list_partitions()?;
+                print_partitions(&partitions);
+            }
+            "move" => {
+                if let Err(error) = move_partition(&path) {
+                    println!("{error}");
+                }
+            }
+            "recover" => {
+                if let Err(error) = recover(&path) {
+                    println!("{error}");
+                }
+            }
             "exit" | "quit" => break,
             _ => println!("invalid command"),
         }
@@ -165,15 +178,15 @@ fn move_partition(path: impl AsRef<Path>) -> Result<(), Error> {
     let max_chunk = displacement.unsigned_abs();
     let new_end = new_start + len;
     println!("Default chunk (sectors) = {max_chunk}");
-    let chunk: u64 = ask_the_user_for_integer("Chunk (sectors, non-integer input = default): ")
-        .unwrap_or(max_chunk);
+    let chunk_input = ask_the_user_for_string("Chunk (sectors, non-integer input = default): ")?;
+    let chunk: u64 = chunk_input.parse().unwrap_or(max_chunk);
     if chunk == 0 || chunk > max_chunk {
         return Err(Error::invalid(format!(
             "chunk must be in 1..={max_chunk} sectors"
         )));
     }
     let subchunk: u64 = ask_the_user_for_integer("Subchunk (sectors): ")?;
-    if subchunk == 0 || subchunk > chunk {
+    if subchunk == 0 || subchunk >= chunk {
         return Err(Error::invalid(format!(
             "subchunk must be in 1..{chunk} sectors"
         )));
@@ -228,7 +241,10 @@ fn recover(path: impl AsRef<Path>) -> Result<(), Error> {
         None
     } else {
         let mut data = vec![0u8; disk.sector_size()];
-        FileWriter::new(mirror_path)?.read(&mut data)?;
+        if !Path::new(&mirror_path).exists() {
+            return Err(Error::invalid("mirror file not found"));
+        }
+        FileWriter::new(mirror_path.clone())?.read(&mut data)?;
         Some(Record::decode(&data)?)
     };
     println!("Attempting Partition recovery...");
@@ -252,11 +268,11 @@ fn recover(path: impl AsRef<Path>) -> Result<(), Error> {
     } else {
         let answer =
             ask_the_user_for_string("Metadata mirror path (blank = reuse the existing): ")?;
-        if !answer.is_empty() {
-            new_mirror = Some(answer);
+        new_mirror = Some(if answer.is_empty() {
+            mirror_path.clone()
         } else {
-            new_mirror = None;
-        }
+            answer
+        });
     }
     println!("Continuing from where left off...");
     if ask_the_user_for_string("Proceed? This operation writes to the disk")? != "y" {

@@ -167,6 +167,9 @@ impl Record {
         if buf.len() != sector_size as usize {
             return Err(Error::invalid("truncated or bigger than usual buffer"));
         }
+        if buf[15] != 0 || buf[160..CRC_OFFSET].iter().any(|&b| b != 0) {
+            return Err(Error::invalid("reserved bytes are not zero"));
+        }
         let crc32 = u32::from_le_bytes(
             buf[CRC_OFFSET..CRC_OFFSET + 4]
                 .try_into()
@@ -201,11 +204,19 @@ impl Record {
         if self.chunk_size == 0 || self.chunk_size > self.displacement.unsigned_abs() {
             return Err(Error::invalid("chunk size is out of range"));
         }
-        if self.subchunk_size == 0 || self.subchunk_size > self.chunk_size {
+        if self.subchunk_size == 0 || self.subchunk_size >= self.chunk_size {
             return Err(Error::invalid("subchunk size is out of range"));
         }
         if self.partition.len() == 0 {
             return Err(Error::invalid("zero-sized partition"));
+        }
+        if self.displacement.unsigned_abs() >= self.partition.len() {
+            return Err(Error::invalid(
+                "displacement is not less than partition length",
+            ));
+        }
+        if self.displacement + (self.partition.start() as i64) < 0 {
+            return Err(Error::invalid("new_start out of bounds"));
         }
         if self.phase != Phase::Widen && self.records_lba == 0 {
             return Err(Error::invalid("record lba not defined (records_lba = 0)"));
