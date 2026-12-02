@@ -20,7 +20,7 @@ use crate::errors::Error;
 use crate::record::Record;
 use crate::traits::{Disk, FileWriter, Partition};
 
-// we need a phase
+/// Step the move is in, saved in the record so an interrupted move resumes from the last saved step.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Phase {
     Widen = 0,
@@ -45,6 +45,9 @@ impl Phase {
     }
 }
 
+/// Finds the record of an interrupted move and the index of the partition it belongs to. Fails if no record is found.
+///
+/// For each partition, the sectors at its start, start + 1, end - 2 and end - 1 are checked. If `mirror` is given, it is returned instead when its `records_lba` is one of those sectors, or when the record on disk describes the same partition.
 pub fn recover_record(
     disk: &mut dyn Disk,
     mirror: Option<Record>,
@@ -84,7 +87,8 @@ pub fn recover_record(
     ))
 }
 
-fn write_record(
+/// Writes `record` to the mirror `file` (if given) and to the two sectors at `records_lba`.
+pub fn write_record(
     record: Record,
     disk: &mut dyn Disk,
     records_lba: u64,
@@ -100,7 +104,24 @@ fn write_record(
     Ok(())
 }
 
-fn which_chunk(record: Record) -> u64 {
+/// Index of the next chunk to move. Moves to the right go from the last chunk to the first; moves to the left go from the first to the last.
+///
+/// # Examples
+///
+/// ```
+/// use recoverable_move::errors::Error;
+/// use recoverable_move::mover::which_chunk;
+/// use recoverable_move::record::Record;
+/// use recoverable_move::traits::Partition;
+///
+/// # fn main() -> Result<(), Error> {
+/// let partition = Partition::new(100, 50, &[0; 16], &[0; 72]);
+/// assert_eq!(which_chunk(Record::new(512, partition, 20, 10, 2)?), 4);
+/// assert_eq!(which_chunk(Record::new(512, partition, -20, 10, 2)?), 0);
+/// # Ok(())
+/// # }
+/// ```
+pub fn which_chunk(record: Record) -> u64 {
     if record.displacement() > 0 {
         record.chunks_total() - 1 - record.chunks_done
     } else {
@@ -108,7 +129,25 @@ fn which_chunk(record: Record) -> u64 {
     }
 }
 
-fn chunk_to_lba(record: &Record, current_chunk: u64) -> (u64, u64, u64) {
+/// Returns `(source, destination, length)` in LBAs for chunk `current_chunk`. The last chunk may be shorter than `chunk_size`.
+///
+/// # Examples
+///
+/// ```
+/// use recoverable_move::errors::Error;
+/// use recoverable_move::mover::chunk_to_lba;
+/// use recoverable_move::record::Record;
+/// use recoverable_move::traits::Partition;
+///
+/// # fn main() -> Result<(), Error> {
+/// let partition = Partition::new(100, 45, &[0; 16], &[0; 72]);
+/// let record = Record::new(512, partition, 20, 10, 2)?;
+/// assert_eq!(chunk_to_lba(&record, 0), (100, 120, 10));
+/// assert_eq!(chunk_to_lba(&record, 4), (140, 160, 5));
+/// # Ok(())
+/// # }
+/// ```
+pub fn chunk_to_lba(record: &Record, current_chunk: u64) -> (u64, u64, u64) {
     let offset = current_chunk * record.chunk_size(); // in lba
     let source = record.partition().start() + offset; // in lba
     let dest = record.partition_after().start() + offset; // in lba
@@ -116,7 +155,16 @@ fn chunk_to_lba(record: &Record, current_chunk: u64) -> (u64, u64, u64) {
     (source, dest, len)
 }
 
-fn checkpoints(len: u64, subchunk: u64) -> Vec<u64> {
+/// Returns the offsets, within a chunk of `len` sectors, of the checkpoints written during copying. A checkpoint is the last sector of each subchunk of `subchunk` sectors, and the last sector of the chunk is always one.
+///
+/// # Examples
+///
+/// ```
+/// use recoverable_move::mover::checkpoints;
+///
+/// assert_eq!(checkpoints(10, 3), vec![2, 5, 8, 9]);
+/// ```
+pub fn checkpoints(len: u64, subchunk: u64) -> Vec<u64> {
     let mut offsets: Vec<u64> = (1..)
         .map(|n| n * subchunk - 1)
         .take_while(|&offset| offset < len)
@@ -127,6 +175,9 @@ fn checkpoints(len: u64, subchunk: u64) -> Vec<u64> {
     offsets
 }
 
+/// Carries out a move from the phase stored in `record` until the partition has been resized, saving the record after every step.
+///
+/// If `file` is given, each saved record is also written there, so [`recover_record`] can use it after an interruption.
 pub fn continue_(
     disk: &mut dyn Disk,
     partition_index: usize,

@@ -64,6 +64,7 @@ pub struct FileWriter {
 }
 
 impl FileWriter {
+    /// Opens or creates the file at `path` for reading and writing, without truncating existing contents.
     pub fn new(path: impl AsRef<Path>) -> Result<Self, Error> {
         let file = OpenOptions::new()
             .read(true)
@@ -78,7 +79,7 @@ impl FileWriter {
         self.file.read_exact(data)?;
         Ok(())
     }
-    pub fn write(&mut self, data: &[u8]) -> Result<(), Error> {
+    pub(crate) fn write(&mut self, data: &[u8]) -> Result<(), Error> {
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(data)?;
         self.file.set_len(data.len() as u64)?;

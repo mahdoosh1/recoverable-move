@@ -17,10 +17,13 @@
 
 pub const MAGIC: [u8; 8] = *b"MOVEPART";
 pub const VERSION: u16 = 1;
+/// Byte offset of the CRC-32 field in a record sector. The CRC covers every byte before it.
 pub const CRC_OFFSET: usize = 256 - 4;
 pub const MARKER_TYPE_GUID: [u8; 16] = [
     0x52, 0x4D, 0x56, 0x2D, 0x52, 0x45, 0x43, 0x4F, 0x56, 0x45, 0x52, 0x41, 0x42, 0x4C, 0x45, 0x01,
 ];
+/// Pattern written at the checkpoint sectors of the destination while copying.
+/// When resuming, the copy skips past checkpoints that already hold it.
 pub const SENTINEL: [u8; 512] = [
     0x3F, 0x9A, 0xC4, 0x51, 0x7E, 0x22, 0xB8, 0x0D, 0xE1, 0x6C, 0x93, 0x47, 0xAF, 0x15, 0xD2, 0x88,
     0x71, 0x5B, 0x2E, 0xF9, 0x46, 0xC3, 0x0A, 0x9D, 0x36, 0xE8, 0x54, 0xBF, 0x1C, 0x7A, 0x63, 0xD0,
@@ -56,6 +59,17 @@ pub const SENTINEL: [u8; 512] = [
     0x0B, 0x9D, 0x35, 0xE7, 0x48, 0x72, 0xC6, 0x51, 0xAF, 0x08, 0x63, 0xB4, 0x1C, 0x95, 0xDE, 0x2E,
 ];
 
+/// Returns `sector_size` bytes made by repeating [`SENTINEL`].
+///
+/// # Examples
+///
+/// ```
+/// use recoverable_move::consts::{SENTINEL, sentinel_for};
+///
+/// let buf = sentinel_for(600);
+/// assert_eq!(buf.len(), 600);
+/// assert_eq!(&buf[..512], &SENTINEL[..]);
+/// ```
 pub fn sentinel_for(sector_size: usize) -> Vec<u8> {
     let mut buf = Vec::with_capacity(sector_size);
     while buf.len() < sector_size {

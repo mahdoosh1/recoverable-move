@@ -23,10 +23,10 @@ use crate::traits::Partition;
 
 #[derive(Clone, Copy)]
 pub struct Record {
-    pub(crate) sector_size: u32,
+    sector_size: u32,
     pub(crate) partition: Partition,
     pub(crate) displacement: i64,
-    pub(crate) chunk_size: u64,
+    chunk_size: u64,
     pub(crate) subchunk_size: u64,
     pub(crate) phase: Phase,
     pub(crate) chunks_done: u64,
@@ -79,6 +79,25 @@ impl Record {
         self.records_lba
     }
 
+    /// Serializes the record into a sector-sized buffer, ending with a CRC-32 over the bytes before it.
+    /// Fails if the sector is smaller than 256 bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use recoverable_move::errors::Error;
+    /// use recoverable_move::record::Record;
+    /// use recoverable_move::traits::Partition;
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let partition = Partition::new(100, 50, &[0; 16], &[0; 72]);
+    /// let record = Record::new(512, partition, 20, 10, 2)?;
+    /// let bytes = record.encode()?;
+    /// assert_eq!(bytes.len(), 512);
+    /// assert_eq!(Record::decode(&bytes)?.partition().start(), 100);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         if (self.sector_size as usize) < CRC_OFFSET + 4 {
             return Err(Error::invalid("sector size must be at least 256 bytes"));
@@ -105,6 +124,7 @@ impl Record {
         Ok(buf)
     }
 
+    /// Parses a sector written by [`Record::encode`]. Fails unless the magic, version, length, reserved bytes and CRC are all valid.
     pub fn decode(buf: &[u8]) -> Result<Self, Error> {
         if buf.len() < 256 {
             return Err(Error::invalid("sector size must be at least 256 bytes"));
@@ -200,6 +220,7 @@ impl Record {
         Ok(record)
     }
 
+    /// Checks that the fields agree with each other: chunk and subchunk sizes, the displacement against the partition length, and `chunks_done` against the phase.
     pub fn verify(&self) -> Result<(), Error> {
         if self.chunk_size == 0 || self.chunk_size > self.displacement.unsigned_abs() {
             return Err(Error::invalid("chunk size is out of range"));
