@@ -1,10 +1,8 @@
 # recoverable-move
 
-A Rust library and interactive command-line utility for crash-recoverable relocation of GPT partitions.
+A Rust library and interactive command-line tool for moving a GPT partition to a different starting LBA while keeping its data. The move records its progress on disk, so an interrupted operation, such as one caused by a power loss, can resume from the last saved step.
 
-`recoverable-move` moves a partition to a different starting LBA while preserving its contents. It uses chunked copying, checkpoint sentinels, and an on-disk recovery record to resume interrupted operations.
-
-**Warning:** This software directly modifies disk sectors and GPT partition metadata. Incorrect use, hardware failure, or unexpected interruption can result in data loss. Back up important data before using it.
+**Warning:** This software writes directly to disk sectors and GPT metadata. Incorrect use, hardware failure, or an unexpected interruption can cause data loss. Back up important data before using it.
 
 ## Features
 
@@ -14,21 +12,20 @@ A Rust library and interactive command-line utility for crash-recoverable reloca
 - Uses checkpoint sentinels to detect partially completed writes.
 - Stores two copies of the recovery record on disk.
 - Supports an optional file-based metadata mirror.
-- Recovers interrupted operations using persisted progress.
+- Recovers interrupted operations from persisted progress.
 - Uses CRC-32 checksums to validate recovery records.
 
 ## Requirements
 
 - Rust 1.98 or later.
 - A GPT-formatted disk image or block device.
-- Read and write permissions for the target.
+- Read and write permission for the target.
 
 ## Building
 
 ```bash
 git clone https://github.com/mahdoosh1/recoverable-move.git
 cd recoverable-move
-
 cargo build --release
 ```
 
@@ -38,106 +35,120 @@ Run the tests:
 cargo test
 ```
 
-Run the program:
+## Command-line tool
+
+Run the tool on a block device or a disk image:
 
 ```bash
 sudo ./target/release/recoverable-move /dev/sdX
-```
-
-You can also use a disk image:
-
-```bash
 ./target/release/recoverable-move disk.img
 ```
 
-If no path is supplied, the program prompts for one.
-
-## Command-line usage
-
-The program provides an interactive command interface.
+If no path is given, the tool asks for one.
 
 | Command | Description |
 |---|---|
-| `help` | Display available commands |
+| `help` | Show the available commands |
 | `list` | List GPT partitions |
 | `move` | Move a partition |
 | `recover` | Recover an interrupted move |
-| `exit` | Exit the program |
-| `quit` | Exit the program |
+| `exit`, `quit` | Exit the tool |
+
+Partition indices are one-based in the command-line tool.
 
 ### Listing partitions
-
-Use:
 
 ```text
 > list
 ```
 
-The partition table displays:
-
-- Index
-- Partition type GUID
-- Starting LBA
-- Ending LBA
-- Size in sectors
-- Partition label
-
-Partition indices are one-based in the CLI.
+The table has one row per partition with these columns: `Idx`, `GUID` (the partition type GUID), `Start`, `End`, `Size` (in sectors), and `Label`. `End` is the first LBA after the partition, so the partition covers `Start` up to but not including `End`. Empty table entries are not shown.
 
 ### Moving a partition
-
-Use:
 
 ```text
 > move
 ```
 
-The program asks for:
+The tool asks for, in order:
 
-1. Partition index.
-2. New starting LBA.
-3. Chunk size in sectors.
-4. Subchunk size in sectors.
-5. Optional metadata mirror path.
-6. Confirmation.
+1. The partition index.
+2. The new starting LBA.
+3. The chunk size in sectors. Leave it blank for the default.
+4. The subchunk size in sectors.
+5. An optional metadata mirror path. Leave it blank for none.
+6. Confirmation. Type `y` to start.
 
-The default chunk size is the absolute displacement between the old and new starting LBAs.
-
-The following constraints apply:
+The default chunk size is the absolute displacement between the old and new starting LBAs. The sizes must satisfy:
 
 ```text
 1 <= chunk_size <= abs(displacement)
 1 <= subchunk_size <= chunk_size
 ```
 
-The number of chunks is:
+The number of chunks is `ceil(partition_length / chunk_size)`. The tool shows the source and destination extents and asks for confirmation before it writes to the disk.
 
-```text
-ceil(partition_length / chunk_size)
-```
+If you don't provide a metadata mirror, the tool warns you. Recovery then depends entirely on the record stored on the disk.
 
-The program displays the source and destination extents and asks for confirmation before modifying the disk.
-
-### Recovering an interrupted operation
-
-Use:
+### Recovering an interrupted move
 
 ```text
 > recover
 ```
 
-Recovery can use either:
+The tool asks for, in order:
 
-- The recovery record stored on the disk.
-- A metadata mirror file, if one was provided.
+1. A metadata mirror path, or blank to read the recovery record from the disk.
+2. Confirmation to read the disk. Type `y`.
+3. A metadata mirror path to use for future recovery, or blank. If you didn't use a mirror, the tool warns you first.
+4. Confirmation to write to the disk. Type `y` to resume.
 
-The program locates and validates the recovery record, determines the partition index, and resumes the operation from its recorded phase.
+The tool locates and validates the recovery record, determines the partition index, and resumes from the recorded phase.
 
-Recovery requires confirmation before writing to the disk.
+## How a move works
+
+The mover is a state machine. Each phase is saved to the recovery record before the next phase starts, so an interrupted move can always resume from its last saved phase.
+
+| Phase | Purpose |
+|---|---|
+| `Widen` | Widen the partition to cover the source and destination, and write the recovery record |
+| `Zero` | Zero the destination checkpoint sectors |
+| `Copy` | Copy chunk data, writing checkpoint sentinels |
+| `Finalize` | Replace the destination sentinels with the original source data |
+| `NextChunk` | Mark the current chunk complete |
+| `Resize` | Restore the final partition extent and clear the recovery records |
+
+### Recovery record
+
+The recovery record contains:
+
+- Magic identifier: `MOVEPART`.
+- Format version: `1`.
+- Sector-size information.
+- Move parameters and progress.
+- A CRC-32/ISO-HDLC checksum.
+
+Two copies are written to adjacent sectors. Their location is chosen from free space near the expanded partition.
+
+### Checkpoint sentinels
+
+While copying, checkpoint sectors in the destination are written with a known sentinel pattern. Each checkpoint is the last sector of a subchunk.
+
+When a chunk is resumed, the mover reads the checkpoints in order and skips past each one that still holds the sentinel. Copying then continues from the first checkpoint that does not. This lets it resume without assuming that an interrupted write completed.
+
+### Widening
+
+Before any data moves, the partition is widened to cover both the source and the destination extents, and its type GUID is replaced with a marker GUID. This makes the operation discoverable during recovery.
+
+If power fails during `Widen` before the partition table is updated, the original partition and its data are intact. In that case the operation may need to be started again rather than recovered.
+
+### Finalization
+
+After all chunks are copied, the partition is set to its final extent and its original type GUID. The two recovery-record sectors are then cleared.
 
 ## Library API
 
-The library exposes the following modules:
+The library exposes these modules:
 
 ```rust
 pub mod consts;
@@ -150,126 +161,83 @@ pub mod traits;
 
 ### Disk and Partition
 
-The `Disk` trait abstracts sector-level disk operations and partition-table management.
+The `Disk` trait covers sector-level I/O and partition-table access. A custom backend can implement it.
 
 ```rust
 pub trait Disk {
     fn sector_size(&self) -> usize;
-
-    fn read_sector(
-        &mut self,
-        lba: u64,
-        buf: &mut [u8],
-    ) -> Result<(), Error>;
-
-    fn write_sector(
-        &mut self,
-        lba: u64,
-        buf: &[u8],
-    ) -> Result<(), Error>;
-
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Error>;
+    fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error>;
     fn sync(&mut self) -> Result<(), Error>;
-
-    fn list_partitions(&mut self) -> Result<Vec<Partition>, Error>;
-
-    fn update_partition(
-        &mut self,
-        index: usize,
-        partition: Partition,
-    ) -> Result<(), Error>;
-
-    fn is_range_free(
-        &mut self,
-        start_lba: u64,
-        end_lba: u64,
-    ) -> Result<bool, Error>;
+    fn list_partitions(&mut self) -> Result<Vec<Option<Partition>>, Error>;
+    fn update_partition(&mut self, index: usize, partition: Partition) -> Result<(), Error>;
+    fn is_range_free(&mut self, start_lba: u64, end_lba: u64) -> Result<bool, Error>;
 }
 ```
 
-A custom disk backend can implement this trait.
+`list_partitions` returns one entry per GPT slot, in order. Empty slots are `None`. Indices are zero-based.
 
-`Partition` represents a partition using:
-
-- Type GUID.
-- Starting LBA.
-- Length in sectors.
-- 72-byte UTF-16LE partition label.
-
-Its constructor is:
+A `Partition` has a type GUID, a starting LBA, a length in sectors, and a 72-byte UTF-16LE label:
 
 ```rust
-Partition::new(
-    start: u64,
-    len: u64,
-    guid: &[u8; 16],
-    partition_label: &[u8; 72],
-)
+use recoverable_move::traits::Partition;
+
+let partition = Partition::new(
+    2048,           // start LBA
+    4096,           // length in sectors
+    &[0; 16],       // type GUID
+    &[0; 72],       // label (UTF-16LE)
+);
+assert_eq!(partition.end(), 6144); // exclusive: start + len
 ```
 
-`Partition::end()` returns `start + len`, the exclusive end LBA.
+`label_string()` decodes the label to a `String`.
 
 ### GptDisk
 
 `GptDisk` implements `Disk` using the `gptman` crate.
 
-Open a disk image or device:
-
 ```rust
 use recoverable_move::gptman_interface::GptDisk;
+use recoverable_move::traits::Disk;
 
-let mut disk = GptDisk::open("/dev/sdX")?;
+let mut disk = GptDisk::open("disk.img")?;
+let partitions = disk.list_partitions()?;
 ```
 
-Alternatively:
-
-```rust
-use recoverable_move::gptman_interface::create_disk;
-
-let mut disk = create_disk("disk.img")?;
-```
+`GptDisk::open` fails if the file has no valid GPT.
 
 ### Record
 
-`Record` contains the parameters and progress of a move.
-
-Create a new record:
+A `Record` holds the parameters and progress of a move.
 
 ```rust
 use recoverable_move::record::Record;
 
 let record = Record::new(
-    sector_size,
-    partition,
-    displacement,
-    chunk_size,
-    subchunk_size,
+    sector_size,    // u32, at least 256
+    partition,      // the Partition being moved
+    displacement,   // i64, sectors to move by
+    chunk_size,     // u64
+    subchunk_size,  // u64
 )?;
 ```
 
-The record tracks:
+`Record::new` checks the values and returns an error if they are inconsistent.
 
-- Original partition information.
-- Displacement.
-- Chunk and subchunk sizes.
-- Current phase.
-- Number of completed chunks.
-- Recovery-record location.
+Other methods:
 
-Useful methods include:
+- `encode()` serializes the record into a sector-sized buffer.
+- `Record::decode(&buffer)` validates and reconstructs a record.
+- `verify()` checks that the fields agree with each other.
+- `chunks_total()` returns the number of chunks.
+- `partition_after()` returns the partition's extent once the move completes.
 
-```rust
-record.encode()?;
-Record::decode(&buffer)?;
-record.verify()?;
-record.chunks_total();
-record.partition_after();
-```
-
-`encode()` serializes a record into a sector-sized byte buffer. `decode()` validates and reconstructs a record.
+The getters `partition()`, `displacement()`, `chunk_size()`, `subchunk_size()`, `records_lba()`, and `sector_size()` return the stored values.
 
 ### Moving and recovering
 
-The main operations are exposed through `mover`.
+The main operations are in `mover`:
 
 ```rust
 use recoverable_move::mover::{continue_, recover_record};
@@ -280,18 +248,18 @@ Start a move:
 ```rust
 continue_(
     &mut disk,
-    partition_index,
+    partition_index,   // zero-based
     record,
     optional_file_writer,
 )?;
 ```
 
-Recover an interrupted move:
+Recover an interrupted move, then continue it:
 
 ```rust
 let (partition_index, record) = recover_record(
     &mut disk,
-    optional_mirror_record,
+    optional_mirror_record,   // Option<Record>
 )?;
 
 continue_(
@@ -302,104 +270,53 @@ continue_(
 )?;
 ```
 
-`partition_index` is zero-based in the library API.
+`continue_` runs until the partition is resized, and saves the record after each step. If you pass a `FileWriter`, each saved record is also written to that file.
 
-The optional file writer is a `FileWriter` from `traits`. The optional mirror record passed to `recover_record()` is a decoded `Record`.
+The helpers `which_chunk`, `chunk_to_lba`, `checkpoints`, and `write_record` are also public. They are internal steps and may change between versions.
 
 ### FileWriter
 
-`FileWriter` provides file-based storage for encoded recovery records.
+`FileWriter` stores encoded recovery records in a file. The file is created if it does not exist and is not truncated when opened.
 
 ```rust
 use recoverable_move::traits::FileWriter;
 
-let mut writer = FileWriter::new("metadata.bin")?;
+let mut file = FileWriter::new("metadata.bin")?;
+let mut buffer = vec![0u8; disk.sector_size()];
+file.read(&mut buffer)?;
 ```
 
-It provides:
-
-```rust
-writer.read(&mut buffer)?;
-writer.write(&buffer)?;
-```
-
-The file is opened for reading and writing and is created if it does not exist.
-
-## Recovery mechanism
-
-The mover uses a state machine. Each phase is persisted before proceeding to the next phase.
-
-| Phase | Purpose |
-|---|---|
-| `Widen` | Reserve space for the expanded partition and recovery record |
-| `Zero` | Zero destination checkpoint sectors |
-| `Copy` | Copy chunk data while writing checkpoint sentinels |
-| `Finalize` | Replace destination sentinels with original source data |
-| `NextChunk` | Mark the current chunk complete |
-| `Resize` | Restore the final partition extent and clear recovery records |
-
-### Recovery record
-
-The recovery record has:
-
-- Magic identifier: `MOVEPART`.
-- Format version: `1`.
-- Sector-size information.
-- Move parameters and progress.
-- CRC-32 checksum.
-
-The checksum uses CRC-32/ISO-HDLC.
-
-Two copies are written to adjacent sectors. The record location is selected from available space near the expanded partition.
-
-### Checkpoint sentinels
-
-During copying, checkpoint sectors are temporarily written with a known sentinel pattern.
-
-When recovering a chunk, the mover examines these sectors to determine how much copying was completed. This allows it to resume without blindly assuming that an interrupted write completed successfully.
-
-### Widening
-
-Before moving data, the original partition is temporarily widened to cover the source and destination extents. Its partition type GUID is replaced with a marker GUID.
-
-This makes the operation discoverable during recovery.
-
-A power failure during the initial `Widen` phase can occur before the partition-table update. In that case, the original partition and its data remain intact, but the operation may need to be started again rather than recovered.
-
-### Finalization
-
-After all chunks are completed, the partition is updated to its final extent and original type GUID. The two recovery-record sectors are then cleared.
+`FileWriter::read` fills the buffer from the start of the file. Writing is done by the mover through the file you pass to `continue_`.
 
 ## Testing
 
-The crash-recovery tests are in `tests/crash.rs`.
-
-Run them separately:
-
-```bash
-cargo test --test crash
-```
-
-The tests cover:
-
-- Moves in both directions.
-- Recovery after interruptions at operation boundaries.
-- Torn sector writes.
-- Alternative recovery-record placement.
-- Invalid recovery records.
-- Data preservation.
-
-Run the complete test suite:
+Run the full test suite, including the documentation examples:
 
 ```bash
 cargo test
 ```
 
+The crash-recovery tests are in `tests/crash.rs`. They run against an in-memory mock disk that simulates interrupted and torn writes:
+
+```bash
+cargo test --test crash
+```
+
+They check that:
+
+- Clean moves preserve data in both directions.
+- Every operation can be recovered after an interruption, moving forward and backward.
+- A backward move uses the other record placement when the preferred side is blocked.
+- Any sector write can be torn without losing the ability to recover.
+- A disk without a recovery record has nothing to recover.
+- A marker partition without a valid record is rejected.
+- Records with out-of-range chunk sizes or displacement are rejected.
+
 ## Dependencies
 
-- [gptman](https://crates.io/crates/gptman) — GPT partition-table handling.
-- [crc](https://crates.io/crates/crc) — CRC checksums.
-- [uuid](https://crates.io/crates/uuid) — UUID handling.
+- [gptman](https://crates.io/crates/gptman): GPT partition-table handling.
+- [crc](https://crates.io/crates/crc): CRC checksums.
+- [uuid](https://crates.io/crates/uuid): UUID handling.
 
 ## License
 
