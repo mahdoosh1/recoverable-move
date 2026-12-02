@@ -23,12 +23,10 @@ pub enum Error {
 }
 
 impl Error {
-    /// Construct an invalid-request error.
     pub fn invalid(msg: impl Into<String>) -> Self {
         Self::Invalid(msg.into())
     }
 
-    /// Construct an inconsistent-on-disk-state error.
     pub fn ioerror(msg: impl Into<String>) -> Self {
         Self::IoError(msg.into())
     }
