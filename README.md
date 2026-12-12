@@ -2,6 +2,8 @@
 
 A Rust library and interactive command-line tool for moving a GPT partition to a different starting LBA while keeping its data. The move records its progress on disk, so an interrupted operation, such as one caused by a power loss, can resume from the last saved step.
 
+See [SPEC.md](SPEC.md) for the behavior, algorithm, and recovery state machines.
+
 **Warning:** This software writes directly to disk sectors and GPT metadata. Incorrect use, hardware failure, or an unexpected interruption can cause data loss. Back up important data before using it.
 
 ## Features
